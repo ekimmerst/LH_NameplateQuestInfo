@@ -15,6 +15,8 @@
 
 <p>The addon uses information the game makes available. If an objective counter is restricted or unavailable, it leaves that counter hidden rather than guessing.</p>
 
+<p>Friendly NPCs with just one unfinished <code>0/1</code> objective do not get this addon's marker or counter. The game's quest icon, or one provided by another addon, can still identify them. This also covers conversation objectives that Forever records as monster objectives. Attackable targets and NPCs with multiple unfinished objectives keep their quest cues.</p>
+
 <h2 style="color: #c78be6;">Settings</h2>
 
 <p>With LH Tweaks installed, open <strong>Options → AddOns → LH Tweaks → LH NameplateQuestInfo</strong> to enable the addon, choose markers or progress, and set separate left and right distances from the health bar for normal and targeted nameplates. The targeted distances help keep both cues clear of Platynator's target indicators. Both cues stay vertically centered on the visible health bar. Without LH Tweaks, use <code>/lh_nameplatequestinfo on|off</code>. Your choices are saved per character. Blizzard nameplates need to be visible for the cues to appear.</p>
@@ -47,6 +49,18 @@
 <p><strong>LH Tweaks provides the settings page</strong> when installed alongside LH NameplateQuestInfo. The nameplate overlays also work without it. I made this for my own questing, but I hope it helps with yours. If an NPC is missing a marker or shows the wrong progress, please tell me in the CurseForge comments.</p>
 
 <h2 style="color: #73c9c4;">Changelog</h2>
+
+<p><strong>0.3.5 - Forever</strong></p>
+
+<ul>
+  <li>Also hide both overlays for friendly NPCs with a single unfinished 0/1 objective, including Forever conversation quests classified as monster objectives.</li>
+</ul>
+
+<p><strong>0.3.4 - Forever</strong></p>
+
+<ul>
+  <li>Hide this addon's quest marker and objective counter for friendly NPCs whose only visible objective is a conversation or quest event.</li>
+</ul>
 
 <p><strong>0.3.3 - Forever</strong></p>
 

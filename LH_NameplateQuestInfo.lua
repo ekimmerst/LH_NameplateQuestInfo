@@ -4,6 +4,7 @@ LH_NameplateQuestInfo = Addon
 local events = CreateFrame("Frame")
 local activePlates, icons = {}, {}
 local elapsed = 0
+local questObjectivesByTitle, questObjectivesDirty = {}, true
 local distances = {
     iconDistance = {default = 6, max = 50},
     progressDistance = {default = 6, max = 50},
@@ -31,8 +32,61 @@ local function IsSecret(value)
     return issecretvalue and issecretvalue(value)
 end
 
+local function ObjectiveLabel(text)
+    if IsSecret(text) or type(text) ~= "string" then return nil end
+    return text:gsub("%d+%s*/%s*%d+", ""):gsub(":%s*$", "")
+        :gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+local function CacheQuestObjectives()
+    local byTitle = {}
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo
+        and C_QuestLog.GetQuestObjectives then
+        local count = C_QuestLog.GetNumQuestLogEntries()
+        if IsSecret(count) or type(count) ~= "number" then return byTitle end
+        for index = 1, count do
+            local info = C_QuestLog.GetInfo(index)
+            if not IsSecret(info) and type(info) == "table"
+                and not IsSecret(info.isHeader) and not info.isHeader
+                and not IsSecret(info.title) and type(info.title) == "string"
+                and not IsSecret(info.questID) and type(info.questID) == "number" then
+                local objectives = C_QuestLog.GetQuestObjectives(info.questID)
+                if not IsSecret(objectives) and type(objectives) == "table" then
+                    local byLabel = byTitle[info.title] or {}
+                    byTitle[info.title] = byLabel
+                    for _, objective in ipairs(objectives) do
+                        if not IsSecret(objective) and type(objective) == "table" then
+                            local label = ObjectiveLabel(objective.text)
+                            local kind = objective.type
+                            if label and label ~= "" and not IsSecret(kind) and type(kind) == "string" then
+                                -- An ambiguous label must never hide a different objective.
+                                if byLabel[label] and byLabel[label] ~= kind then
+                                    byLabel[label] = false
+                                elseif byLabel[label] == nil then
+                                    byLabel[label] = kind
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return byTitle
+end
+
+local function GetQuestObjectivesByTitle()
+    if questObjectivesDirty then
+        local ok, result = pcall(CacheQuestObjectives)
+        questObjectivesByTitle = ok and result or {}
+        questObjectivesDirty = false
+    end
+    return questObjectivesByTitle
+end
+
 -- Inspect structured objective lines, without English-only kill/loot keywords.
 -- nil means unavailable or restricted data; false means no unfinished objective.
+-- The third return value identifies a friendly NPC's single-step interaction.
 local function TooltipQuestObjective(unit)
     if not (C_TooltipInfo and C_TooltipInfo.GetUnit and Enum
         and Enum.TooltipDataLineType and Enum.TooltipDataLineType.QuestObjective) then
@@ -44,11 +98,17 @@ local function TooltipQuestObjective(unit)
     if IsSecret(data.lines) or type(data.lines) ~= "table" then return nil end
     local restricted, foundObjective = false, false
     local counters, seen = {}, {}
+    local title, onlyConversation = nil, true
+    local unfinishedCount, singleZeroOfOne = 0, false
+    local byTitle = GetQuestObjectivesByTitle()
     for _, line in ipairs(data.lines) do
         if IsSecret(line) or type(line) ~= "table" then return nil end
         if TooltipUtil and TooltipUtil.SurfaceArgs then TooltipUtil.SurfaceArgs(line) end
         if IsSecret(line.type) then
             restricted = true
+        elseif Enum.TooltipDataLineType.QuestTitle
+            and line.type == Enum.TooltipDataLineType.QuestTitle then
+            title = not IsSecret(line.leftText) and line.leftText or nil
         elseif line.type == Enum.TooltipDataLineType.QuestObjective then
             foundObjective = true
             local text = line.leftText
@@ -63,6 +123,11 @@ local function TooltipQuestObjective(unit)
                 local have, need = text:match("(%d+)%s*/%s*(%d+)")
                 if have and need then
                     if tonumber(have) < tonumber(need) then
+                        unfinishedCount = unfinishedCount + 1
+                        singleZeroOfOne = have == "0" and need == "1"
+                        local label = ObjectiveLabel(text)
+                        local kind = title and byTitle[title] and byTitle[title][label]
+                        if kind ~= "event" and kind ~= "log" then onlyConversation = false end
                         local counter = have .. "/" .. need
                         if not seen[counter] then
                             counters[#counters + 1] = counter
@@ -78,7 +143,12 @@ local function TooltipQuestObjective(unit)
             end
         end
     end
-    if #counters > 0 then return true, table.concat(counters, "\n") end
+    if #counters > 0 then
+        -- Forever can classify a conversation as a monster objective. A lone
+        -- 0/1 step on a non-attackable NPC needs no second marker or counter.
+        return true, table.concat(counters, "\n"),
+            (onlyConversation or (unfinishedCount == 1 and singleZeroOfOne)) and not restricted
+    end
     if restricted or not foundObjective then return nil end
     return false
 end
@@ -177,7 +247,11 @@ local function UpdatePlate(unit, plate)
     if deadOK and not IsSecret(dead) and dead then return end
 
     local related = QuestRelation(unit)
-    local tooltipOK, objective, progress = pcall(TooltipQuestObjective, unit)
+    local tooltipOK, objective, progress, onlyConversation = pcall(TooltipQuestObjective, unit)
+    if tooltipOK and objective == true and onlyConversation then
+        local attackOK, attackable = pcall(UnitCanAttack, "player", unit)
+        if attackOK and not IsSecret(attackable) and attackable == false then return end
+    end
     -- A turn-in NPC is related to an active quest too. Without an unfinished
     -- objective, do not put our yellow objective marker beside its quest mark.
     if objective ~= true then
@@ -241,6 +315,7 @@ function Addon:SetOption(key, value)
     else
         return
     end
+    if key == "enabled" and value == true then questObjectivesDirty = true end
     elapsed = 0
     DiscoverPlates()
     if self.RefreshSettings then self:RefreshSettings() end
@@ -259,6 +334,7 @@ events:SetScript("OnEvent", function(_, event, unit)
     end
     if not Addon:GetOption("enabled") then return end
     if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+        questObjectivesDirty = true
         DiscoverPlates()
     elseif event == "NAME_PLATE_UNIT_ADDED" then
         local plate = C_NamePlate and C_NamePlate.GetNamePlateForUnit(unit)
@@ -273,6 +349,9 @@ events:SetScript("OnEvent", function(_, event, unit)
         if plate and icons[plate] then HideOverlay(icons[plate]) end
         activePlates[unit] = nil
     elseif event ~= "UNIT_QUEST_LOG_CHANGED" or unit == "player" then
+        if event == "QUEST_LOG_UPDATE" or event == "UNIT_QUEST_LOG_CHANGED" then
+            questObjectivesDirty = true
+        end
         UpdateAll()
     end
 end)

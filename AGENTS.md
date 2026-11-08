@@ -46,3 +46,9 @@
 - TOC Title is LH NameplateQuestInfo, Group/X-Part-Of is LH_Tweaks. Media/Icon.png and Media/Icon.tga are byte-identical copies of the shared LH_Tweaks icon (gold LH lettering; Spoken frame reference). Historical golden-exclamation addon-list artwork above was replaced; the QuestNormal on-nameplate marker is unchanged.
 - .settings-test.py passed Lua 5.1 simulation for all controls, immediate toggles, saved state/defaults, independent overlays, discovery/recycling, counter layout/completion, relation override/secret forwarding and font failures. In-game rendering and real secret-value behavior remain pending. Restart WoW for the new TOC entries.
 - The Forever branch keeps interface 16001 and native nameplate overlays. Version 0.3.1 makes LH_Tweaks optional; slash on/off works without its settings host. TBC quest-log, map, tracker, and mob-level features are excluded. Live standalone verification is pending.
+
+## Friendly conversation targets (0.3.5)
+
+- A friendly, non-attackable NPC with only one unfinished `0/1` tooltip objective gets neither this addon's QuestNormal marker nor its progress text. The client or another addon may still show its own quest icon. Attackable targets and NPCs with multiple unfinished objectives keep both cues.
+- The quest-log objective type can be `event` or `log`, but Forever can label a conversation as `monster` (Randal Emerson in quest 93963). Match tooltip objectives against quest-log types when available and use the single `0/1` friendly-NPC rule for this case. Restricted or incomplete tooltip data must not trigger suppression.
+- The user confirmed the revised behavior in game on November 8, 2026. A focused Lua simulation covered the friendly single-step case, attackable target, plate reuse, and multiple unfinished objectives.
