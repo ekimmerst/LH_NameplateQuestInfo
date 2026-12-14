@@ -30,14 +30,35 @@ UnitIsDeadOrGhost = function() return false end
 UnitCanAttack = function() return true end
 local npcID = 938
 UnitGUID = function() return "Creature-0-0-0-0-" .. npcID .. "-0000000000" end
-GetItemInfo = function() return "Jungle Remedy" end
 Enum = {TooltipDataLineType = {QuestTitle = 1, QuestObjective = 2}}
 local objective = {text = "Jungle Remedy: 0/7", type = "item", finished = false,
     numFulfilled = 0, numRequired = 7}
 local questIsActive = true
+local questID, itemID, itemName = 204, 2633, "Jungle Remedy"
+local droppers = {940}
+local creatureID, creatureName
+GetLibQuestieDB = function(contract)
+    assert(contract == 6)
+    return {
+        Quest = {Get = function(id, key)
+            if id == questID and key == "objectives" then
+                return {[1] = creatureID and {{creatureID, nil, 4}} or nil,
+                    [3] = itemID and {{itemID, nil, 7}} or nil}
+            end
+        end},
+        Npc = {Get = function(id, key)
+            if id == creatureID and key == "name" then return creatureName end
+        end},
+        Item = {Get = function(id, key)
+            if id ~= itemID then return end
+            if key == "name" then return itemName end
+            if key == "npcDrops" then return droppers end
+        end},
+    }
+end
 C_QuestLog = {
     GetNumQuestLogEntries = function() return questIsActive and 1 or 0 end,
-    GetInfo = function() return {title = "Bad Medicine", questID = 204} end,
+    GetInfo = function() return {title = "Bad Medicine", questID = questID} end,
     GetQuestObjectives = function() return {objective} end,
     UnitIsRelatedToActiveQuest = function() return false end,
 }
@@ -106,4 +127,16 @@ assert(icon.visible == false, "Kurzen Jungle Fighter should not inherit the drop
 questIsActive, npcID = false, 940
 icon = update()
 assert(icon.visible == false, "known drop should require the active quest")
+questIsActive, questID, itemID, itemName, npcID = true, 999, 5000, "Sample Token", 1234
+droppers = {1234}
+objective.text, objective.numFulfilled, objective.numRequired = "Sample Token: 1/3", 1, 3
+icon = update()
+assert(icon.visible == true, "another quest item should use the same database lookup")
+assert(icon.progressFrame.text.value == "1/3", "another quest item should show its own progress")
+questID, itemID, creatureID, creatureName, npcID = 1000, nil, 1235, "Sample Beast", 1235
+objective.text, objective.type, objective.numFulfilled, objective.numRequired =
+    "Sample Beast slain: 2/4", "monster", 2, 4
+icon = update()
+assert(icon.visible == true, "another quest creature should use the database lookup")
+assert(icon.progressFrame.text.value == "2/4", "another quest creature should show its own progress")
 print("quest objective checks passed")

@@ -13,7 +13,7 @@
   <li>Separate horizontal distances for each cue on normal and targeted nameplates.</li>
 </ul>
 
-<p>The addon uses information the game makes available. If an objective counter is restricted or unavailable, it leaves that counter hidden rather than guessing.</p>
+<p>The addon uses information the game makes available. With QuestieDB installed and enabled, it also recognizes active quest creatures and item droppers when their unit tooltip omits the quest objective. If an objective counter is restricted or unavailable, it leaves that counter hidden rather than guessing.</p>
 
 <p>Friendly NPCs with just one unfinished <code>0/1</code> objective do not get this addon's marker or counter. The game's quest icon, or one provided by another addon, can still identify them. This also covers conversation objectives that Forever records as monster objectives. Attackable targets and NPCs with multiple unfinished objectives keep their quest cues.</p>
 
@@ -49,6 +49,12 @@
 <p><strong>LH Tweaks provides the settings page</strong> when installed alongside LH NameplateQuestInfo. The nameplate overlays also work without it. I made this for my own questing, but I hope it helps with yours. If an NPC is missing a marker or shows the wrong progress, please tell me in the CurseForge comments.</p>
 
 <h2 style="color: #73c9c4;">Changelog</h2>
+
+<p><strong>0.3.9 - Forever</strong></p>
+
+<ul>
+  <li>Use QuestieDB to match active creature and item objectives to NPCs across quests, instead of a fixed Bad Medicine NPC list.</li>
+</ul>
 
 <p><strong>0.3.8 - Forever</strong></p>
 

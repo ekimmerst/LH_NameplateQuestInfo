@@ -4,10 +4,7 @@ LH_NameplateQuestInfo = Addon
 local events = CreateFrame("Frame")
 local activePlates, icons = {}, {}
 local elapsed = 0
-local questObjectivesByTitle, questObjectivesByID, questObjectivesDirty = {}, {}, true
--- Kurzen Medicine Man can drop Jungle Remedy even when the unit tooltip has
--- no quest objective line and UnitIsRelatedToActiveQuest returns false.
-local jungleRemedyDroppers = { [940] = true }
+local questObjectivesByTitle, databaseObjectivesByNPC, questObjectivesDirty = {}, {}, true
 local distances = {
     iconDistance = {default = 6, max = 50},
     progressDistance = {default = 6, max = 50},
@@ -41,12 +38,39 @@ local function ObjectiveLabel(text)
         :gsub("^%s+", ""):gsub("%s+$", "")
 end
 
+local function QuestieDatabase()
+    if type(GetLibQuestieDB) ~= "function" then return nil end
+    local ok, db = pcall(GetLibQuestieDB, 6, "LH_NameplateQuestInfo")
+    if ok and type(db) == "table" and type(db.Quest) == "table"
+        and type(db.Item) == "table" and type(db.Npc) == "table" then return db end
+end
+
+local function DatabaseField(entity, id, key)
+    if type(entity.Get) ~= "function" then return nil end
+    local ok, value = pcall(entity.Get, id, key)
+    if ok and not IsSecret(value) then return value end
+end
+
+local function AddDatabaseObjective(byNPC, npcID, objective)
+    if type(npcID) ~= "number" or type(objective) ~= "table"
+        or objective.finished or not objective.have or not objective.need
+        or objective.have >= objective.need then return end
+    local counter = objective.have .. "/" .. objective.need
+    local entry = byNPC[npcID] or {counters = {}, seen = {}}
+    byNPC[npcID] = entry
+    if not entry.seen[counter] then
+        entry.counters[#entry.counters + 1] = counter
+        entry.seen[counter] = true
+    end
+end
+
 local function CacheQuestObjectives()
-    local byTitle, byID = {}, {}
+    local byTitle, byNPC = {}, {}
+    local db = QuestieDatabase()
     if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo
         and C_QuestLog.GetQuestObjectives then
         local count = C_QuestLog.GetNumQuestLogEntries()
-        if IsSecret(count) or type(count) ~= "number" then return byTitle, byID end
+        if IsSecret(count) or type(count) ~= "number" then return byTitle, byNPC end
         for index = 1, count do
             local info = C_QuestLog.GetInfo(index)
             if not IsSecret(info) and type(info) == "table"
@@ -57,7 +81,6 @@ local function CacheQuestObjectives()
                 if not IsSecret(objectives) and type(objectives) == "table" then
                     local byLabel = byTitle[info.title] or {}
                     byTitle[info.title] = byLabel
-                    byID[info.questID] = byLabel
                     for _, objective in ipairs(objectives) do
                         if not IsSecret(objective) and type(objective) == "table" then
                             local label = ObjectiveLabel(objective.text)
@@ -79,39 +102,73 @@ local function CacheQuestObjectives()
                             end
                         end
                     end
+                    if db then
+                        local questObjectives = DatabaseField(db.Quest, info.questID, "objectives")
+                        local creatureObjectives = type(questObjectives) == "table" and questObjectives[1]
+                        if type(creatureObjectives) == "table" then
+                            for _, creatureObjective in ipairs(creatureObjectives) do
+                                local npcID = type(creatureObjective) == "table" and creatureObjective[1]
+                                if type(npcID) == "number" then
+                                    local npcName = DatabaseField(db.Npc, npcID, "name")
+                                    if type(npcName) == "string" then
+                                        for label, logObjective in pairs(byLabel) do
+                                            if type(label) == "string" and (label == npcName
+                                                or label:sub(1, #npcName + 1) == npcName .. " ")
+                                                and type(logObjective) == "table"
+                                                and logObjective.kind == "monster" then
+                                                AddDatabaseObjective(byNPC, npcID, logObjective)
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                        local itemObjectives = type(questObjectives) == "table" and questObjectives[3]
+                        if type(itemObjectives) == "table" then
+                            for _, itemObjective in ipairs(itemObjectives) do
+                                local itemID = type(itemObjective) == "table" and itemObjective[1]
+                                if type(itemID) == "number" then
+                                    local itemName = DatabaseField(db.Item, itemID, "name")
+                                    local logObjective = type(itemName) == "string" and byLabel[itemName]
+                                    if type(logObjective) == "table" and logObjective.kind == "item"
+                                        and not logObjective.finished and logObjective.have and logObjective.need
+                                        and logObjective.have < logObjective.need then
+                                        local droppers = DatabaseField(db.Item, itemID, "npcDrops")
+                                        if type(droppers) == "table" then
+                                            for _, npcID in ipairs(droppers) do
+                                                AddDatabaseObjective(byNPC, npcID, logObjective)
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
     end
-    return byTitle, byID
+    return byTitle, byNPC
 end
 
 local function GetQuestObjectivesByTitle()
     if questObjectivesDirty then
-        local ok, byTitle, byID = pcall(CacheQuestObjectives)
+        local ok, byTitle, byNPC = pcall(CacheQuestObjectives)
         questObjectivesByTitle = ok and byTitle or {}
-        questObjectivesByID = ok and byID or {}
+        databaseObjectivesByNPC = ok and byNPC or {}
         questObjectivesDirty = false
     end
     return questObjectivesByTitle
 end
 
-local function KnownDropObjective(unit)
+local function DatabaseQuestObjective(unit)
     if not UnitGUID then return nil end
     local ok, guid = pcall(UnitGUID, unit)
     if not ok or IsSecret(guid) or type(guid) ~= "string" then return nil end
     local npcID = tonumber(guid:match("^Creature%-.-%-(%d+)%-[^%-]+$"))
-    if not jungleRemedyDroppers[npcID] then return nil end
     GetQuestObjectivesByTitle()
-    local objectives = questObjectivesByID[204]
-    if not objectives then return nil end
-    local itemName = GetItemInfo and GetItemInfo(2633)
-    if IsSecret(itemName) or type(itemName) ~= "string" then itemName = "Jungle Remedy" end
-    local objective = objectives[itemName]
-    if type(objective) ~= "table" or objective.kind ~= "item"
-        or objective.finished or not objective.have or not objective.need
-        or objective.have >= objective.need then return nil end
-    return true, objective.have .. "/" .. objective.need
+    local entry = databaseObjectivesByNPC[npcID]
+    if entry then return true, table.concat(entry.counters, "\n") end
 end
 
 -- Inspect structured objective lines, without English-only kill/loot keywords.
@@ -305,9 +362,9 @@ local function UpdatePlate(unit, plate)
     local related = QuestRelation(unit)
     local tooltipOK, objective, progress, onlyConversation = pcall(TooltipQuestObjective, unit)
     if not tooltipOK or objective ~= true then
-        local dropOK, dropObjective, dropProgress = pcall(KnownDropObjective, unit)
-        if dropOK and dropObjective then
-            tooltipOK, objective, progress, onlyConversation = true, true, dropProgress, false
+        local databaseOK, databaseObjective, databaseProgress = pcall(DatabaseQuestObjective, unit)
+        if databaseOK and databaseObjective then
+            tooltipOK, objective, progress, onlyConversation = true, true, databaseProgress, false
         end
     end
     if tooltipOK and objective == true and onlyConversation then
