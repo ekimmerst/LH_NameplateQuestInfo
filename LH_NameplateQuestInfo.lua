@@ -4,7 +4,10 @@ LH_NameplateQuestInfo = Addon
 local events = CreateFrame("Frame")
 local activePlates, icons = {}, {}
 local elapsed = 0
-local questObjectivesByTitle, questObjectivesDirty = {}, true
+local questObjectivesByTitle, questObjectivesByID, questObjectivesDirty = {}, {}, true
+-- Kurzen Medicine Man can drop Jungle Remedy even when the unit tooltip has
+-- no quest objective line and UnitIsRelatedToActiveQuest returns false.
+local jungleRemedyDroppers = { [940] = true }
 local distances = {
     iconDistance = {default = 6, max = 50},
     progressDistance = {default = 6, max = 50},
@@ -39,11 +42,11 @@ local function ObjectiveLabel(text)
 end
 
 local function CacheQuestObjectives()
-    local byTitle = {}
+    local byTitle, byID = {}, {}
     if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo
         and C_QuestLog.GetQuestObjectives then
         local count = C_QuestLog.GetNumQuestLogEntries()
-        if IsSecret(count) or type(count) ~= "number" then return byTitle end
+        if IsSecret(count) or type(count) ~= "number" then return byTitle, byID end
         for index = 1, count do
             local info = C_QuestLog.GetInfo(index)
             if not IsSecret(info) and type(info) == "table"
@@ -54,16 +57,24 @@ local function CacheQuestObjectives()
                 if not IsSecret(objectives) and type(objectives) == "table" then
                     local byLabel = byTitle[info.title] or {}
                     byTitle[info.title] = byLabel
+                    byID[info.questID] = byLabel
                     for _, objective in ipairs(objectives) do
                         if not IsSecret(objective) and type(objective) == "table" then
                             local label = ObjectiveLabel(objective.text)
                             local kind = objective.type
                             if label and label ~= "" and not IsSecret(kind) and type(kind) == "string" then
-                                -- An ambiguous label must never hide a different objective.
-                                if byLabel[label] and byLabel[label] ~= kind then
+                                -- A shared label cannot identify one objective's progress.
+                                if byLabel[label] then
                                     byLabel[label] = false
                                 elseif byLabel[label] == nil then
-                                    byLabel[label] = kind
+                                    local finished = objective.finished
+                                    local have, need = objective.numFulfilled, objective.numRequired
+                                    byLabel[label] = {
+                                        kind = kind,
+                                        finished = not IsSecret(finished) and finished == true,
+                                        have = not IsSecret(have) and type(have) == "number" and have or nil,
+                                        need = not IsSecret(need) and type(need) == "number" and need or nil,
+                                    }
                                 end
                             end
                         end
@@ -72,16 +83,35 @@ local function CacheQuestObjectives()
             end
         end
     end
-    return byTitle
+    return byTitle, byID
 end
 
 local function GetQuestObjectivesByTitle()
     if questObjectivesDirty then
-        local ok, result = pcall(CacheQuestObjectives)
-        questObjectivesByTitle = ok and result or {}
+        local ok, byTitle, byID = pcall(CacheQuestObjectives)
+        questObjectivesByTitle = ok and byTitle or {}
+        questObjectivesByID = ok and byID or {}
         questObjectivesDirty = false
     end
     return questObjectivesByTitle
+end
+
+local function KnownDropObjective(unit)
+    if not UnitGUID then return nil end
+    local ok, guid = pcall(UnitGUID, unit)
+    if not ok or IsSecret(guid) or type(guid) ~= "string" then return nil end
+    local npcID = tonumber(guid:match("^Creature%-.-%-(%d+)%-[^%-]+$"))
+    if not jungleRemedyDroppers[npcID] then return nil end
+    GetQuestObjectivesByTitle()
+    local objectives = questObjectivesByID[204]
+    if not objectives then return nil end
+    local itemName = GetItemInfo and GetItemInfo(2633)
+    if IsSecret(itemName) or type(itemName) ~= "string" then itemName = "Jungle Remedy" end
+    local objective = objectives[itemName]
+    if type(objective) ~= "table" or objective.kind ~= "item"
+        or objective.finished or not objective.have or not objective.need
+        or objective.have >= objective.need then return nil end
+    return true, objective.have .. "/" .. objective.need
 end
 
 -- Inspect structured objective lines, without English-only kill/loot keywords.
@@ -114,28 +144,54 @@ local function TooltipQuestObjective(unit)
             local text = line.leftText
             if IsSecret(text) or type(text) ~= "string"
                 or not text:match("%d+%s*/%s*%d+") then
-                text = line.rightText
+                local rightText = line.rightText
+                if not IsSecret(rightText) and type(rightText) == "string"
+                    and rightText:match("%d+%s*/%s*%d+") then
+                    text = rightText
+                end
             end
             if IsSecret(text) then
                 restricted = true
             elseif type(text) == "string" then
                 -- The counter can precede or follow a localized objective label.
                 local have, need = text:match("(%d+)%s*/%s*(%d+)")
+                local label = ObjectiveLabel(text)
+                local logObjective = title and byTitle[title] and byTitle[title][label]
+                local kind = type(logObjective) == "table" and logObjective.kind
+                local structuredHave, structuredNeed = line.numFulfilled, line.numRequired
+                local completed = line.completed
+                if not have and not IsSecret(structuredHave) and not IsSecret(structuredNeed)
+                    and type(structuredHave) == "number" and type(structuredNeed) == "number" then
+                    have, need = structuredHave, structuredNeed
+                end
                 if have and need then
-                    if tonumber(have) < tonumber(need) then
+                    if (IsSecret(completed) or completed ~= true)
+                        and tonumber(have) < tonumber(need) then
                         unfinishedCount = unfinishedCount + 1
-                        singleZeroOfOne = have == "0" and need == "1"
-                        local label = ObjectiveLabel(text)
-                        local kind = title and byTitle[title] and byTitle[title][label]
+                        singleZeroOfOne = tonumber(have) == 0 and tonumber(need) == 1
                         if kind ~= "event" and kind ~= "log" then onlyConversation = false end
-                        local counter = have .. "/" .. need
+                        local counter = tostring(have) .. "/" .. tostring(need)
                         if not seen[counter] then
                             counters[#counters + 1] = counter
                             seen[counter] = true
                         end
                     end
-                else
-                    -- Objectives without counters use the client's relation API.
+                elseif type(logObjective) == "table" and not logObjective.finished
+                    and logObjective.have and logObjective.need
+                    and logObjective.have < logObjective.need then
+                    -- Some loot targets show only the item name in their tooltip.
+                    -- Get the missing counter from the matching active quest objective.
+                    local current, required = logObjective.have, logObjective.need
+                    unfinishedCount = unfinishedCount + 1
+                    singleZeroOfOne = current == 0 and required == 1
+                    if kind ~= "event" and kind ~= "log" then onlyConversation = false end
+                    local counter = current .. "/" .. required
+                    if not seen[counter] then
+                        counters[#counters + 1] = counter
+                        seen[counter] = true
+                    end
+                elseif type(logObjective) ~= "table" then
+                    -- Without a unique quest-log match, the objective is unknown.
                     restricted = true
                 end
             else
@@ -248,6 +304,12 @@ local function UpdatePlate(unit, plate)
 
     local related = QuestRelation(unit)
     local tooltipOK, objective, progress, onlyConversation = pcall(TooltipQuestObjective, unit)
+    if not tooltipOK or objective ~= true then
+        local dropOK, dropObjective, dropProgress = pcall(KnownDropObjective, unit)
+        if dropOK and dropObjective then
+            tooltipOK, objective, progress, onlyConversation = true, true, dropProgress, false
+        end
+    end
     if tooltipOK and objective == true and onlyConversation then
         local attackOK, attackable = pcall(UnitCanAttack, "player", unit)
         if attackOK and not IsSecret(attackable) and attackable == false then return end
@@ -371,11 +433,56 @@ events:SetScript("OnUpdate", function(_, delta)
 end)
 
 SLASH_LH_NAMEPLATEQUESTINFO1 = "/lh_nameplatequestinfo"
+local function DebugTarget()
+    local function Safe(value)
+        if IsSecret(value) then return "<secret>" end
+        if value == nil then return "nil" end
+        return tostring(value)
+    end
+    local function Inspect(unit)
+        local related = QuestRelation(unit)
+        print("LH_NameplateQuestInfo debug:", unit, "related=" .. Safe(related))
+        if not (C_TooltipInfo and C_TooltipInfo.GetUnit) then return end
+        local data = C_TooltipInfo.GetUnit(unit)
+        if IsSecret(data) or type(data) ~= "table" then
+            print("  tooltip=" .. Safe(data))
+            return
+        end
+        if TooltipUtil and TooltipUtil.SurfaceArgs then TooltipUtil.SurfaceArgs(data) end
+        if IsSecret(data.lines) or type(data.lines) ~= "table" then
+            print("  lines=" .. Safe(data.lines))
+            return
+        end
+        print("  lines=" .. #data.lines)
+        for index, line in ipairs(data.lines) do
+            if index > 20 then break end
+            if not IsSecret(line) and type(line) == "table" then
+                if TooltipUtil and TooltipUtil.SurfaceArgs then TooltipUtil.SurfaceArgs(line) end
+                print("  " .. index, "type=" .. Safe(line.type),
+                    "left=" .. Safe(line.leftText), "right=" .. Safe(line.rightText),
+                    "have=" .. Safe(line.numFulfilled), "need=" .. Safe(line.numRequired),
+                    "done=" .. Safe(line.completed))
+            end
+        end
+    end
+    local ok, err = pcall(Inspect, "target")
+    if not ok then print("LH_NameplateQuestInfo debug error:", err) end
+    for unit in pairs(activePlates) do
+        local sameOK, same = pcall(UnitIsUnit, unit, "target")
+        if sameOK and not IsSecret(same) and same then
+            ok, err = pcall(Inspect, unit)
+            if not ok then print("LH_NameplateQuestInfo debug error:", err) end
+            break
+        end
+    end
+end
 SlashCmdList.LH_NAMEPLATEQUESTINFO = function(message)
     local command = (message or ""):lower():match("^%s*(.-)%s*$")
     if command == "on" or command == "off" then
         Addon:SetOption("enabled", command == "on")
         print(Addon:GetOption("enabled") and "LH_NameplateQuestInfo: Enabled." or "LH_NameplateQuestInfo: Disabled.")
+    elseif command == "debug" then
+        DebugTarget()
     elseif command == "" and Addon.category and Settings and Settings.OpenToCategory then
         Settings.OpenToCategory(Addon.category:GetID())
     elseif command == "" then

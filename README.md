@@ -50,6 +50,25 @@
 
 <h2 style="color: #73c9c4;">Changelog</h2>
 
+<p><strong>0.3.8 - Forever</strong></p>
+
+<ul>
+  <li>Show Jungle Remedy progress for Kurzen Medicine Men while Bad Medicine is active, even when their unit tooltip has no quest objective.</li>
+</ul>
+
+<p><strong>0.3.7 - Forever</strong></p>
+
+<ul>
+  <li>Read structured quest objective counters from NPC tooltips, including collection targets whose displayed text has no counter.</li>
+  <li>Add <code>/lh_nameplatequestinfo debug</code> to inspect the targeted NPC's quest tooltip data.</li>
+</ul>
+
+<p><strong>0.3.6 - Forever</strong></p>
+
+<ul>
+  <li>Recognize collection targets whose NPC tooltip names the quest item without showing its counter; use the matching active quest objective for progress.</li>
+</ul>
+
 <p><strong>0.3.5 - Forever</strong></p>
 
 <ul>
