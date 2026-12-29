@@ -293,12 +293,33 @@ local function GetHealthAnchor(plate, unit)
     end
 end
 
+-- Platynator's bars only accept anchors from frames that disable untrusted
+-- layout scripts. Clients without that template use a plain frame.
+local function NewOverlay(plate)
+    local ok, frame = pcall(CreateFrame, "Frame", nil, plate, "DisableUntrustedLayoutScriptsTemplate")
+    return ok and frame or CreateFrame("Frame", nil, plate)
+end
+
+-- A frame left without an anchor keeps being drawn at its old screen position,
+-- so always end up anchored or hidden.
+local function PlaceOverlay(frame, plate, unit, point, relativePoint, offset)
+    local unitFrame = plate.UnitFrame
+    local blizzard = unitFrame and (unitFrame.healthBar or unitFrame.HealthBar
+        or unitFrame.HealthBarsContainer) or plate
+    for _, anchor in ipairs({GetHealthAnchor(plate, unit) or blizzard, blizzard}) do
+        frame:ClearAllPoints()
+        if pcall(frame.SetPoint, frame, point, anchor, relativePoint, offset, 0) then return true end
+    end
+    frame:Hide()
+    return false
+end
+
 -- Keep text independent: a text/layout failure must never suppress the icon.
 local function UpdateProgress(icon, plate, unit, text, targeted, options)
     if not text or text == "" then return end
     local frame = icon.progressFrame
     if not frame then
-        frame = CreateFrame("Frame", nil, plate)
+        frame = NewOverlay(plate)
         frame:Hide()
         icon.progressFrame = frame
         frame:SetSize(100, 20)
@@ -311,14 +332,8 @@ local function UpdateProgress(icon, plate, unit, text, targeted, options)
         label:SetJustifyH("LEFT")
         frame.text = label
     end
-    local anchor = GetHealthAnchor(plate, unit)
-    if not anchor then
-        local unitFrame = plate.UnitFrame
-        anchor = unitFrame and (unitFrame.healthBar or unitFrame.HealthBar or unitFrame.HealthBarsContainer) or plate
-    end
-    frame:ClearAllPoints()
-    frame:SetPoint("LEFT", anchor, "RIGHT",
-        targeted and options.progressTargetDistance or options.progressDistance, 0)
+    if not PlaceOverlay(frame, plate, unit, "LEFT", "RIGHT",
+        targeted and options.progressTargetDistance or options.progressDistance) then return end
     frame.text:SetText(text)
     frame:Show()
 end
@@ -327,7 +342,7 @@ local function GetIcon(plate, unit, targeted, options)
     local icon = icons[plate]
     if not icon then
         -- Own unprotected overlay; never change Blizzard's nameplate visibility.
-        icon = CreateFrame("Frame", nil, plate)
+        icon = NewOverlay(plate)
         icon:SetSize(20, 20)
         icon:EnableMouse(false)
         local texture = icon:CreateTexture(nil, "OVERLAY")
@@ -336,14 +351,9 @@ local function GetIcon(plate, unit, targeted, options)
         icon:Hide()
         icons[plate] = icon
     end
-    local unitFrame = plate.UnitFrame
-    local anchor = GetHealthAnchor(plate, unit)
-        or (unitFrame and (unitFrame.healthBar or unitFrame.HealthBar or unitFrame.HealthBarsContainer))
-        or plate
-    icon:ClearAllPoints()
-    icon:SetPoint("RIGHT", anchor, "LEFT",
-        -(targeted and options.iconTargetDistance or options.iconDistance), 0)
-    return icon
+    local placed = PlaceOverlay(icon, plate, unit, "RIGHT", "LEFT",
+        -(targeted and options.iconTargetDistance or options.iconDistance))
+    return icon, placed
 end
 
 local function UpdatePlate(unit, plate)
@@ -351,8 +361,9 @@ local function UpdatePlate(unit, plate)
     if not options.enabled then return end
     local targetOK, isTarget = pcall(UnitIsUnit, unit, "target")
     local targeted = targetOK and not IsSecret(isTarget) and isTarget == true
-    local icon = GetIcon(plate, unit, targeted, options)
+    local icon, placed = GetIcon(plate, unit, targeted, options)
     HideOverlay(icon)
+    if not placed then return end
     if not options.showIcon and not options.showProgress then return end
     local ok, isPlayer = pcall(UnitIsPlayer, unit)
     if not ok or IsSecret(isPlayer) or isPlayer then return end
@@ -461,7 +472,15 @@ events:SetScript("OnEvent", function(_, event, unit)
             -- Clear a recycled plate's old marker before evaluating its new mob.
             if icons[plate] then HideOverlay(icons[plate]) end
             activePlates[unit] = plate
-            UpdatePlate(unit, plate)
+            if Platynator and C_Timer then
+                -- Platynator may build its bar after this handler; drawing now
+                -- would briefly use Blizzard's narrower hidden bar.
+                C_Timer.After(0, function()
+                    if activePlates[unit] == plate then UpdatePlate(unit, plate) end
+                end)
+            else
+                UpdatePlate(unit, plate)
+            end
         end
     elseif event == "NAME_PLATE_UNIT_REMOVED" then
         local plate = activePlates[unit]

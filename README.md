@@ -50,6 +50,13 @@
 
 <h2 style="color: #73c9c4;">Changelog</h2>
 
+<p><strong>0.3.10 - Forever</strong></p>
+
+<ul>
+  <li>Fix quest cues sitting too low, overlapping Platynator's target arrows, or staying behind on screen after a Platynator update restricted which frames may anchor to its health bar.</li>
+  <li>Draw cues on new nameplates once Platynator has built its bar, so they no longer jump outward shortly after appearing.</li>
+</ul>
+
 <p><strong>0.3.9 - Forever</strong></p>
 
 <ul>
